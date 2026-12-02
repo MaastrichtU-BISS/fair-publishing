@@ -25,8 +25,8 @@ paths:
       requestBody: { content: { application/json: { schema: { type: object, required: [token], properties: { token: { type: string } } } } } }
       responses:
         "200": { description: "{connected: true}" }
-        "400": { description: "code token_missing (empty token), or token_refused (the repository refused it, or it lacks the deposit scopes; error says which)" }
-        "503": { description: "code repository_unreachable: the repository could not be asked, so the token was not saved" }
+        "400": { description: "code token_missing (empty token), or token_refused (malformed, or the repository refused it; error says which)" }
+        "503": { description: "code repository_unreachable: the repository could not be asked or did not answer like its deposit API, so the token was not saved" }
     delete:
       summary: Forget the token.
       responses: { "204": { description: "Deleted" } }

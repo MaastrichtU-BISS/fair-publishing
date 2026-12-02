@@ -7,6 +7,7 @@ from urllib.parse import quote, urljoin
 
 import requests
 import urllib3
+from requests.auth import AuthBase
 from urllib3.util import parse_url
 
 TIMEOUT_SECONDS = 120
@@ -35,7 +36,20 @@ class RepositoryError(Exception):
 
 
 class TokenRefused(RepositoryError):
-    """Zenodo answered, and refused the token or found it cannot deposit."""
+    """The token is malformed, or Zenodo refused it."""
+
+
+# Zenodo's personal access tokens are printable ASCII without spaces.
+TOKEN_SHAPE = re.compile(r"[\x21-\x7e]+")
+
+
+class _Bearer(AuthBase):
+    def __init__(self, token):
+        self.token = token
+
+    def __call__(self, request):
+        request.headers["Authorization"] = f"Bearer {self.token}"
+        return request
 
 
 class RecordNotDownloadable(RepositoryError):
@@ -55,6 +69,7 @@ class FileTooLarge(RepositoryError):
 class Zenodo:
     def __init__(self, base_url, token=None):
         self.base_url = base_url.rstrip("/")
+        self.token = token
         self.headers = {"Authorization": f"Bearer {token}"} if token else {}
 
     def _check(self, response, step):
@@ -70,30 +85,40 @@ class Zenodo:
         """Ask Zenodo whether the token may deposit, by listing one of the
         user's depositions (Zenodo requires the deposit:write scope for that).
 
-        Raises TokenRefused when Zenodo refuses the token, and RepositoryError
-        when Zenodo cannot be asked.
+        Raises TokenRefused when the token is malformed or Zenodo refuses it,
+        and RepositoryError when Zenodo cannot be asked or does not answer
+        like its deposit API.
         """
+        if not TOKEN_SHAPE.fullmatch(self.token or ""):
+            # Never sent: requests cannot put such a value in a header.
+            raise TokenRefused("That is not a Zenodo token: it has spaces, line breaks or characters a token never has.")
         try:
             response = requests.get(
                 f"{self.base_url}/api/deposit/depositions",
                 params={"size": 1},
-                headers=self.headers,
+                # Set as auth, not only as a header, so a ~/.netrc entry cannot replace it.
+                auth=_Bearer(self.token),
                 timeout=TOKEN_CHECK_TIMEOUT_SECONDS,
                 allow_redirects=False,
             )
         except requests.RequestException as exc:
             raise RepositoryError(f"Zenodo did not answer: {type(exc).__name__}") from exc
-        if response.status_code == 401:
+        # Zenodo answers 403 "Permission denied." to a token it does not know (checked against zenodo.org,
+        # December 2026) as well as to one without the deposit scopes, so one message covers both.
+        if response.status_code in (401, 403):
             raise TokenRefused(
-                "Zenodo did not accept this token. Check that you copied all of it and that it has not been revoked."
-            )
-        if response.status_code == 403:
-            raise TokenRefused(
-                "Zenodo accepted this token, but it cannot deposit. Create a token with the deposit:write and "
-                "deposit:actions scopes."
+                "Zenodo did not accept this token. It may be incomplete or revoked, or lack the deposit:write "
+                "and deposit:actions scopes."
             )
         if response.status_code != 200:
             raise RepositoryError(f"Zenodo answered {response.status_code}")
+        try:
+            body = response.json()
+        except ValueError as exc:
+            raise RepositoryError("Zenodo's answer was not JSON") from exc
+        # The deposit API lists depositions; anything else (a login or maintenance page) is not Zenodo answering.
+        if not isinstance(body, list):
+            raise RepositoryError("Zenodo's answer was not a list of depositions")
 
     def deposit(self, metadata, files):
         """Create a deposition, upload the files, set the metadata and publish.

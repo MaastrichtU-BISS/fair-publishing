@@ -20,14 +20,19 @@ While the version is 0.x, minor releases may contain breaking changes.
 
 - Saving a token no longer accepts any value. The token is checked with Zenodo
   first, by listing one of the user's depositions (which needs the
-  `deposit:write` scope), and only a token Zenodo accepts is saved:
-  - Zenodo answers 401: `400 token_refused`, "Zenodo did not accept this token".
-  - Zenodo answers 403 (the token lacks the deposit scopes): `400 token_refused`,
-    naming the scopes to create it with.
-  - Zenodo cannot be reached, answers with another status or redirects:
-    `503 repository_unreachable`, and nothing is saved.
+  `deposit:write` scope), and only a token Zenodo accepts is saved. A refused
+  token leaves any token already saved in place.
+  - A token with spaces, line breaks or non-ASCII characters: `400 token_refused`,
+    without asking Zenodo.
+  - Zenodo answers 401 or 403 (zenodo.org answers 403 to an unknown token):
+    `400 token_refused`, "Zenodo did not accept this token", naming the scopes.
+  - Zenodo cannot be reached, answers with another status, redirects, or answers
+    200 with anything but a list of depositions: `503 repository_unreachable`,
+    and nothing is saved.
 - `Zenodo.check_token()` does the check, and `TokenRefused` (a
-  `RepositoryError`) says Zenodo refused the token.
+  `RepositoryError`, exported from the package) says the token was refused. The
+  check sets the token as the request's auth, so a `~/.netrc` entry cannot
+  replace it.
 
 ## [0.2.0] - 2026-11-19
 
