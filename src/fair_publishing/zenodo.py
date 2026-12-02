@@ -39,8 +39,9 @@ class TokenRefused(RepositoryError):
     """The token is malformed, or Zenodo refused it."""
 
 
-# Zenodo's personal access tokens are printable ASCII without spaces.
-TOKEN_SHAPE = re.compile(r"[\x21-\x7e]+")
+# Zenodo's personal access tokens are printable ASCII without spaces, about 60
+# characters; the bound refuses a pasted page without sending it as a header.
+TOKEN_SHAPE = re.compile(r"[\x21-\x7e]{1,512}")
 
 
 class _Bearer(AuthBase):
@@ -82,8 +83,9 @@ class Zenodo:
         return response.json()
 
     def check_token(self):
-        """Ask Zenodo whether the token may deposit, by listing one of the
-        user's depositions (Zenodo requires the deposit:write scope for that).
+        """Ask Zenodo whether it accepts the token, by listing one of the
+        user's depositions. This proves the token is a live Zenodo token; it
+        does not prove the deposit scopes, which only a deposit can.
 
         Raises TokenRefused when the token is malformed or Zenodo refuses it,
         and RepositoryError when Zenodo cannot be asked or does not answer
@@ -103,13 +105,11 @@ class Zenodo:
             )
         except requests.RequestException as exc:
             raise RepositoryError(f"Zenodo did not answer: {type(exc).__name__}") from exc
-        # Zenodo answers 403 "Permission denied." to a token it does not know (checked against zenodo.org,
-        # December 2026) as well as to one without the deposit scopes, so one message covers both.
+        # Zenodo answers 403 "Permission denied." to a token it does not know (checked against zenodo.org
+        # and sandbox.zenodo.org, December 2026), so 401 and 403 are both a refusal.
         if response.status_code in (401, 403):
-            raise TokenRefused(
-                "Zenodo did not accept this token. It may be incomplete or revoked, or lack the deposit:write "
-                "and deposit:actions scopes."
-            )
+            sandbox = " Zenodo Sandbox only accepts tokens made on sandbox.zenodo.org." if "sandbox." in self.base_url else ""
+            raise TokenRefused(f"Zenodo did not accept this token. It may be incomplete or revoked.{sandbox}")
         if response.status_code != 200:
             raise RepositoryError(f"Zenodo answered {response.status_code}")
         try:

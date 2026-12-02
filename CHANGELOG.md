@@ -19,13 +19,14 @@ While the version is 0.x, minor releases may contain breaking changes.
 ### Fixed
 
 - Saving a token no longer accepts any value. The token is checked with Zenodo
-  first, by listing one of the user's depositions (which needs the
-  `deposit:write` scope), and only a token Zenodo accepts is saved. A refused
+  first, by listing one of the user's depositions, and only a token Zenodo
+  accepts is saved. This proves a live token, not its deposit scopes. A refused
   token leaves any token already saved in place.
-  - A token with spaces, line breaks or non-ASCII characters: `400 token_refused`,
-    without asking Zenodo.
+  - A token with spaces, line breaks or non-ASCII characters, or longer than
+    512 characters: `400 token_refused`, without asking Zenodo.
   - Zenodo answers 401 or 403 (zenodo.org answers 403 to an unknown token):
-    `400 token_refused`, "Zenodo did not accept this token", naming the scopes.
+    `400 token_refused`, "Zenodo did not accept this token", and on Zenodo
+    Sandbox that its tokens are made on sandbox.zenodo.org.
   - Zenodo cannot be reached, answers with another status, redirects, or answers
     200 with anything but a list of depositions: `503 repository_unreachable`,
     and nothing is saved.

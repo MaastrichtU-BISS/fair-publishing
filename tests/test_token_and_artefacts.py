@@ -50,7 +50,7 @@ def test_a_refused_token_keeps_the_one_already_saved(client, secrets, zenodo):
     assert secrets.get("alice", "zenodo_token") == "zen-secret"
 
 
-@pytest.mark.parametrize("token", ["abc\u2026def", "\u201czen-secret\u201d", "abc\ndef", "abc def", "zen\x00secret"])
+@pytest.mark.parametrize("token", ["abc\u2026def", "\u201czen-secret\u201d", "abc\ndef", "abc def", "zen\x00secret", "x" * 513])
 def test_a_malformed_token_is_refused_without_asking_zenodo(client, secrets, zenodo, token):
     resp = client.put("/api/publishing/token", json={"token": token}, headers=ALICE)
 
@@ -62,14 +62,14 @@ def test_a_malformed_token_is_refused_without_asking_zenodo(client, secrets, zen
 
 
 @pytest.mark.parametrize("status", [401, 403])
-def test_a_token_without_the_deposit_scopes_is_not_saved(client, secrets, zenodo, status):
+def test_a_token_zenodo_answers_401_or_403_to_is_not_saved(client, secrets, zenodo, status):
     zenodo.token_check_status = status
 
     resp = client.put("/api/publishing/token", json={"token": "zen-secret"}, headers=ALICE)
 
     assert resp.status_code == 400
     assert resp.get_json()["code"] == "token_refused"
-    assert "deposit:write" in resp.get_json()["error"]
+    assert resp.get_json()["error"] == "Zenodo did not accept this token. It may be incomplete or revoked."
     assert secrets.get("alice", "zenodo_token") is None
 
 
@@ -124,23 +124,38 @@ def test_artefacts_are_the_users_own_from_the_host(client, provider):
 
 def test_the_token_check_sends_the_token_even_with_netrc_credentials(tmp_path, monkeypatch):
     """requests replaces a call's Authorization header with ~/.netrc credentials
-    unless the call sets auth; the check sets it."""
+    unless the call sets auth. check_token goes through real requests here, up
+    to the adapter, so the header it would send is the one checked."""
     import requests
 
-    from fair_publishing.zenodo import _Bearer
+    from fair_publishing.zenodo import Zenodo
 
     netrc = tmp_path / ".netrc"
     netrc.write_text("machine zenodo.test login someone password other\n")
     netrc.chmod(0o600)
     monkeypatch.setenv("NETRC", str(netrc))
-    session = requests.Session()
+    sent = []
 
-    prepared = session.prepare_request(
-        requests.Request("GET", "https://zenodo.test/api/deposit/depositions", auth=_Bearer("zen-secret"))
-    )
+    def send(adapter, request, **kwargs):
+        sent.append(request)
+        response = requests.Response()
+        response.status_code = 200
+        response._content = b"[]"
+        response.request = request
+        return response
 
-    assert prepared.headers["Authorization"] == "Bearer zen-secret"
-    # Without auth, the netrc entry would have won.
-    assert session.prepare_request(
-        requests.Request("GET", "https://zenodo.test/x", headers={"Authorization": "Bearer zen-secret"})
-    ).headers["Authorization"].startswith("Basic ")
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+
+    Zenodo("https://zenodo.test", "zen-secret").check_token()
+
+    [request] = sent
+    assert request.headers["Authorization"] == "Bearer zen-secret"
+
+
+def test_a_sandbox_refusal_says_sandbox_tokens_are_separate(make_app, zenodo):
+    client = make_app(config={"PUBLISHING_ZENODO_URL": "https://sandbox.zenodo.org"}).test_client()
+
+    resp = client.put("/api/publishing/token", json={"token": "123"}, headers=ALICE)
+
+    assert resp.status_code == 400
+    assert resp.get_json()["error"].endswith("Zenodo Sandbox only accepts tokens made on sandbox.zenodo.org.")
