@@ -8,7 +8,7 @@ from . import cards, config
 from . import metadata as metadata_module
 from .models import Publication
 from .protocols import DepositFile
-from .zenodo import RepositoryError, Zenodo
+from .zenodo import RepositoryError, TokenRefused, Zenodo
 
 TOKEN_NAME = "zenodo_token"
 
@@ -109,6 +109,16 @@ def save_token():
     token = str((request.get_json(silent=True) or {}).get("token") or "").strip()
     if not token:
         raise ApiError(400, "Paste your personal access token.", "token_missing")
+    # Zenodo decides whether the token is good; only a token it accepts is saved.
+    try:
+        Zenodo(config.zenodo_url(), token).check_token()
+    except TokenRefused as exc:
+        raise ApiError(400, str(exc), "token_refused") from exc
+    except RepositoryError as exc:
+        current_app.logger.warning("fair_publishing.token_check.unreachable error=%s", exc)
+        raise ApiError(
+            503, "Zenodo could not be reached, so the token was not saved. Try again in a few minutes.", "repository_unreachable"
+        ) from exc
     _host().secret_store.set(_owner(), TOKEN_NAME, token)
     return jsonify({"connected": True})
 

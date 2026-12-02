@@ -10,6 +10,8 @@ import urllib3
 from urllib3.util import parse_url
 
 TIMEOUT_SECONDS = 120
+# Checking a token is one small read, so it fails fast when Zenodo is slow.
+TOKEN_CHECK_TIMEOUT_SECONDS = 10
 CHUNK_BYTES = 64 * 1024
 MAX_REDIRECTS = 3
 RECORD_MAX_BYTES = 10 * 1024 * 1024
@@ -30,6 +32,10 @@ FILE_HEADERS = {"Accept-Encoding": "identity"}
 
 class RepositoryError(Exception):
     """The repository refused the deposit or did not answer."""
+
+
+class TokenRefused(RepositoryError):
+    """Zenodo answered, and refused the token or found it cannot deposit."""
 
 
 class RecordNotDownloadable(RepositoryError):
@@ -59,6 +65,35 @@ class Zenodo:
                 message = None
             raise RepositoryError(f"Zenodo refused to {step}: {message or response.status_code}")
         return response.json()
+
+    def check_token(self):
+        """Ask Zenodo whether the token may deposit, by listing one of the
+        user's depositions (Zenodo requires the deposit:write scope for that).
+
+        Raises TokenRefused when Zenodo refuses the token, and RepositoryError
+        when Zenodo cannot be asked.
+        """
+        try:
+            response = requests.get(
+                f"{self.base_url}/api/deposit/depositions",
+                params={"size": 1},
+                headers=self.headers,
+                timeout=TOKEN_CHECK_TIMEOUT_SECONDS,
+                allow_redirects=False,
+            )
+        except requests.RequestException as exc:
+            raise RepositoryError(f"Zenodo did not answer: {type(exc).__name__}") from exc
+        if response.status_code == 401:
+            raise TokenRefused(
+                "Zenodo did not accept this token. Check that you copied all of it and that it has not been revoked."
+            )
+        if response.status_code == 403:
+            raise TokenRefused(
+                "Zenodo accepted this token, but it cannot deposit. Create a token with the deposit:write and "
+                "deposit:actions scopes."
+            )
+        if response.status_code != 200:
+            raise RepositoryError(f"Zenodo answered {response.status_code}")
 
     def deposit(self, metadata, files):
         """Create a deposition, upload the files, set the metadata and publish.

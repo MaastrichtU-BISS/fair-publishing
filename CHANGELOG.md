@@ -8,6 +8,27 @@ While the version is 0.x, minor releases may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-02
+
+### Upgrading
+
+- **`PUT /api/publishing/token` now asks Zenodo before it saves a token.** A
+  host's tests that save a token must fake Zenodo's
+  `GET /api/deposit/depositions` (answer 200 for a token they treat as valid).
+
+### Fixed
+
+- Saving a token no longer accepts any value. The token is checked with Zenodo
+  first, by listing one of the user's depositions (which needs the
+  `deposit:write` scope), and only a token Zenodo accepts is saved:
+  - Zenodo answers 401: `400 token_refused`, "Zenodo did not accept this token".
+  - Zenodo answers 403 (the token lacks the deposit scopes): `400 token_refused`,
+    naming the scopes to create it with.
+  - Zenodo cannot be reached, answers with another status or redirects:
+    `503 repository_unreachable`, and nothing is saved.
+- `Zenodo.check_token()` does the check, and `TokenRefused` (a
+  `RepositoryError`) says Zenodo refused the token.
+
 ## [0.2.0] - 2026-11-19
 
 ### Upgrading
@@ -71,6 +92,7 @@ While the version is 0.x, minor releases may contain breaking changes.
 - Repository set up with its FAIR4RS metadata (CITATION.cff, codemeta.json,
   .zenodo.json), license, contributing guide and CI.
 
-[Unreleased]: https://github.com/shashankmc/fair-publishing/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/shashankmc/fair-publishing/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/shashankmc/fair-publishing/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/shashankmc/fair-publishing/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/shashankmc/fair-publishing/releases/tag/v0.1.0

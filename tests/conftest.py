@@ -66,15 +66,25 @@ class MemorySecrets:
 class FakeZenodo:
     """Stands in for requests.post/put/get, answering like Zenodo's deposit API."""
 
+    # The tokens Zenodo accepts; a token check with any other is answered 401.
+    VALID_TOKENS = {"zen-secret"}
+
     def __init__(self):
         self.calls = []
         self.fail = False
         self.next_id = 100
+        # What the token check answers for a valid token: 200, or 403 for one without the deposit scopes.
+        self.token_check_status = 200
 
     def _respond(self, method, url, **kwargs):
         self.calls.append({"method": method, "url": url, **kwargs})
         if self.fail:
             return FakeResponse(500, {"message": "Internal error"})
+        if method == "GET" and url.endswith("/api/deposit/depositions"):
+            token = kwargs.get("headers", {}).get("Authorization", "").removeprefix("Bearer ")
+            if token not in self.VALID_TOKENS:
+                return FakeResponse(401, {"message": "The server could not verify that you are authorized to access the URL requested."})
+            return FakeResponse(self.token_check_status, [] if self.token_check_status == 200 else {"message": "Forbidden"})
         if method == "POST" and url.endswith("/api/deposit/depositions"):
             self.next_id += 1
             return FakeResponse(201, {"id": self.next_id, "links": {"bucket": f"https://zenodo.test/api/files/bucket-{self.next_id}"}})
@@ -86,6 +96,9 @@ class FakeZenodo:
             record = int(url.split("/")[-3])
             return FakeResponse(202, {"id": record, "doi": f"10.5072/zenodo.{record}", "links": {"record_html": f"https://zenodo.test/records/{record}"}})
         return FakeResponse(404, {"message": "Not found"})
+
+    def get(self, url, **kwargs):
+        return self._respond("GET", url, **kwargs)
 
     def post(self, url, **kwargs):
         return self._respond("POST", url, **kwargs)
@@ -122,6 +135,7 @@ def zenodo(monkeypatch):
     import fair_publishing.zenodo as zenodo_module
 
     fake = FakeZenodo()
+    monkeypatch.setattr(zenodo_module.requests, "get", fake.get)
     monkeypatch.setattr(zenodo_module.requests, "post", fake.post)
     monkeypatch.setattr(zenodo_module.requests, "put", fake.put)
     return fake
