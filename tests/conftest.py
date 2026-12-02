@@ -2,7 +2,6 @@
 secret store, and Zenodo faked at its HTTP boundary."""
 import functools
 import json
-from types import SimpleNamespace
 
 import pytest
 from flask import Flask, abort, g, request
@@ -65,11 +64,8 @@ class MemorySecrets:
 
 
 def authorization(kwargs):
-    """The Authorization header a call would send: its headers, then its auth applied to them."""
-    request = SimpleNamespace(headers=dict(kwargs.get("headers") or {}))
-    if kwargs.get("auth"):
-        kwargs["auth"](request)
-    return request.headers.get("Authorization", "")
+    """The Authorization header a call sends."""
+    return (kwargs.get("headers") or {}).get("Authorization", "")
 
 
 class FakeZenodo:
@@ -91,7 +87,7 @@ class FakeZenodo:
         self.calls.append({"method": method, "url": url, **kwargs})
         if self.fail:
             return FakeResponse(500, {"message": "Internal error"})
-        if method == "GET" and url.endswith("/api/deposit/depositions"):
+        if method == "GET" and url.split("?")[0].endswith("/api/deposit/depositions"):
             token = authorization(kwargs).removeprefix("Bearer ")
             if token not in self.VALID_TOKENS:
                 return FakeResponse(403, {"status": 403, "message": "Permission denied."})
@@ -110,9 +106,6 @@ class FakeZenodo:
             return FakeResponse(202, {"id": record, "doi": f"10.5072/zenodo.{record}", "links": {"record_html": f"https://zenodo.test/records/{record}"}})
         return FakeResponse(404, {"message": "Not found"})
 
-    def get(self, url, **kwargs):
-        return self._respond("GET", url, **kwargs)
-
     def post(self, url, **kwargs):
         return self._respond("POST", url, **kwargs)
 
@@ -129,33 +122,40 @@ class FakeResponse:
         self._body = body
         self.text = body if isinstance(body, str) else json.dumps(body)
 
+    def json(self):
+        if isinstance(self._body, str):
+            raise ValueError("not JSON")
+        return self._body
+
+    # The token check reads it as a urllib3 response.
+    headers = {}
+
+    @property
+    def status(self):
+        return self.status_code
+
+    def read1(self, amount, decode_content=False):
+        chunk, self._unread = getattr(self, "_unread", self.text.encode()), b""
+        return chunk
+
+    def close(self):
+        pass
+
+
+class FakePool:
+    """Stands in for the token check's urllib3 pool, sending its GET to the fake Zenodo."""
+
+    def __init__(self, zenodo):
+        self.zenodo = zenodo
+
     def __enter__(self):
         return self
 
     def __exit__(self, *exc):
         return False
 
-    @property
-    def headers(self):
-        return {}
-
-    @property
-    def raw(self):
-        """The body as urllib3 hands it out, in one read1."""
-        chunks = [self.text.encode()]
-
-        class Raw:
-            headers = {}
-
-            def read1(self, amount, decode_content=False):
-                return chunks.pop() if chunks else b""
-
-        return Raw()
-
-    def json(self):
-        if isinstance(self._body, str):
-            raise ValueError("not JSON")
-        return self._body
+    def request(self, method, url, headers=None, **kwargs):
+        return self.zenodo._respond(method, url, headers=headers or {}, **kwargs)
 
 
 @pytest.fixture
@@ -173,7 +173,7 @@ def zenodo(monkeypatch):
     import fair_publishing.zenodo as zenodo_module
 
     fake = FakeZenodo()
-    monkeypatch.setattr(zenodo_module.requests, "get", fake.get)
+    monkeypatch.setattr(zenodo_module, "_token_check_pool", lambda: FakePool(fake))
     monkeypatch.setattr(zenodo_module.requests, "post", fake.post)
     monkeypatch.setattr(zenodo_module.requests, "put", fake.put)
     return fake

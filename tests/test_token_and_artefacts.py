@@ -17,9 +17,9 @@ def test_the_token_is_write_only_and_kept_per_user(client, secrets, zenodo):
     assert client.get("/api/publishing/token", headers=BOB).get_json() == {"connected": False}
     # It was checked with Zenodo first, with the token itself, trimmed.
     [check] = zenodo.of("GET", "/api/deposit/depositions")
-    assert check["url"] == "https://zenodo.test/api/deposit/depositions"
+    assert check["url"] == "https://zenodo.test/api/deposit/depositions?size=1"
     assert authorization(check) == "Bearer zen-secret"
-    assert check["allow_redirects"] is False
+    assert check["redirect"] is False
 
 
 def test_an_empty_token_is_refused(client, zenodo):
@@ -86,14 +86,22 @@ def test_a_token_zenodo_answers_401_or_403_to_is_not_saved(client, secrets, zeno
 
 @pytest.mark.parametrize("trouble", ["down", "error", "redirect", "html", "not_a_list"])
 def test_a_token_is_not_saved_when_zenodo_cannot_be_asked(client, secrets, zenodo, monkeypatch, trouble):
-    import requests
+    import urllib3
 
     import fair_publishing.zenodo as zenodo_module
 
     if trouble == "down":
-        def unreachable(url, **kwargs):
-            raise requests.ConnectionError("no route")
-        monkeypatch.setattr(zenodo_module.requests, "get", unreachable)
+        class Down:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def request(self, *args, **kwargs):
+                raise urllib3.exceptions.NewConnectionError(None, "no route")
+
+        monkeypatch.setattr(zenodo_module, "_token_check_pool", Down)
     elif trouble == "error":
         zenodo.fail = True
     elif trouble == "redirect":

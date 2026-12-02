@@ -27,14 +27,16 @@ While the version is 0.x, minor releases may contain breaking changes.
   - Zenodo answers 401 or 403 (zenodo.org answers 403 to an unknown token):
     `400 token_refused`, "Zenodo did not accept this token", and on Zenodo
     Sandbox that its tokens are made on sandbox.zenodo.org.
-  - Zenodo cannot be reached, answers with another status, redirects, answers
-    200 with anything but a list of depositions, or takes longer than 10 seconds
-    or more than 1 MiB to send it: `503 repository_unreachable`, and nothing is
-    saved. A refusal is read from the status alone, without waiting for its body.
+  - Zenodo cannot be reached, answers with another status (a redirect is
+    neither followed nor read), answers 200 with anything but a list of
+    depositions, or takes more than 1 MiB or about 10 seconds to send it:
+    `503 repository_unreachable`, and nothing is saved. A refusal is read from
+    the status alone, without waiting for its body.
 - `Zenodo.check_token()` does the check, and `TokenRefused` (a
-  `RepositoryError`, exported from the package) says the token was refused. The
-  check sets the token as the request's auth, so a `~/.netrc` entry cannot
-  replace it.
+  `RepositoryError`, exported from the package) says the token was refused. Like
+  the public reads, the check goes through urllib3, so a `~/.netrc` entry cannot
+  replace the token, and one deadline covers connecting, the headers and the
+  body (headers that keep trickling in can run past it).
 
 ## [0.2.0] - 2026-11-19
 
