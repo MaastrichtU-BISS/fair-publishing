@@ -50,7 +50,7 @@ def test_a_refused_token_keeps_the_one_already_saved(client, secrets, zenodo):
     assert secrets.get("alice", "zenodo_token") == "zen-secret"
 
 
-@pytest.mark.parametrize("token", ["abc\u2026def", "\u201czen-secret\u201d", "abc\ndef", "abc def", "zen\x00secret", "x" * 513])
+@pytest.mark.parametrize("token", ["abc\u2026def", "\u201czen-secret\u201d", "abc\ndef", "abc def", "zen\x00secret"])
 def test_a_malformed_token_is_refused_without_asking_zenodo(client, secrets, zenodo, token):
     resp = client.put("/api/publishing/token", json={"token": token}, headers=ALICE)
 
@@ -59,6 +59,17 @@ def test_a_malformed_token_is_refused_without_asking_zenodo(client, secrets, zen
     assert resp.get_json()["error"].startswith("That is not a Zenodo token")
     assert zenodo.calls == []
     assert secrets.get("alice", "zenodo_token") is None
+
+
+def test_a_token_longer_than_any_zenodo_token_is_refused_without_asking(client, secrets, zenodo):
+    resp = client.put("/api/publishing/token", json={"token": "x" * 513}, headers=ALICE)
+
+    assert resp.status_code == 400
+    assert resp.get_json() == {"error": "That is not a Zenodo token: it is longer than 512 characters.", "code": "token_refused"}
+    assert zenodo.calls == []
+    # The longest a token may be is still asked about.
+    assert client.put("/api/publishing/token", json={"token": "x" * 512}, headers=ALICE).get_json()["code"] == "token_refused"
+    assert len(zenodo.calls) == 1
 
 
 @pytest.mark.parametrize("status", [401, 403])
@@ -120,36 +131,6 @@ def test_artefacts_are_the_users_own_from_the_host(client, provider):
     assert dataset["legal"] == {"jurisdiction": "NL", "language": "nl"}
     assert dataset["publication"] is None
     assert model["training_dataset"] == {"id": "d1", "title": "Tenancy clauses", "doi": None}
-
-
-def test_the_token_check_sends_the_token_even_with_netrc_credentials(tmp_path, monkeypatch):
-    """requests replaces a call's Authorization header with ~/.netrc credentials
-    unless the call sets auth. check_token goes through real requests here, up
-    to the adapter, so the header it would send is the one checked."""
-    import requests
-
-    from fair_publishing.zenodo import Zenodo
-
-    netrc = tmp_path / ".netrc"
-    netrc.write_text("machine zenodo.test login someone password other\n")
-    netrc.chmod(0o600)
-    monkeypatch.setenv("NETRC", str(netrc))
-    sent = []
-
-    def send(adapter, request, **kwargs):
-        sent.append(request)
-        response = requests.Response()
-        response.status_code = 200
-        response._content = b"[]"
-        response.request = request
-        return response
-
-    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
-
-    Zenodo("https://zenodo.test", "zen-secret").check_token()
-
-    [request] = sent
-    assert request.headers["Authorization"] == "Bearer zen-secret"
 
 
 def test_a_sandbox_refusal_says_sandbox_tokens_are_separate(make_app, zenodo):

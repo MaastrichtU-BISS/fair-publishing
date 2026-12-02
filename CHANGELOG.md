@@ -23,13 +23,14 @@ While the version is 0.x, minor releases may contain breaking changes.
   accepts is saved. This proves a live token, not its deposit scopes. A refused
   token leaves any token already saved in place.
   - A token with spaces, line breaks or non-ASCII characters, or longer than
-    512 characters: `400 token_refused`, without asking Zenodo.
+    512 characters: `400 token_refused`, saying which, without asking Zenodo.
   - Zenodo answers 401 or 403 (zenodo.org answers 403 to an unknown token):
     `400 token_refused`, "Zenodo did not accept this token", and on Zenodo
     Sandbox that its tokens are made on sandbox.zenodo.org.
-  - Zenodo cannot be reached, answers with another status, redirects, or answers
-    200 with anything but a list of depositions: `503 repository_unreachable`,
-    and nothing is saved.
+  - Zenodo cannot be reached, answers with another status, redirects, answers
+    200 with anything but a list of depositions, or takes longer than 10 seconds
+    or more than 1 MiB to send it: `503 repository_unreachable`, and nothing is
+    saved. A refusal is read from the status alone, without waiting for its body.
 - `Zenodo.check_token()` does the check, and `TokenRefused` (a
   `RepositoryError`, exported from the package) says the token was refused. The
   check sets the token as the request's auth, so a `~/.netrc` entry cannot

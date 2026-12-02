@@ -13,6 +13,8 @@ from urllib3.util import parse_url
 TIMEOUT_SECONDS = 120
 # Checking a token is one small read, so it fails fast when Zenodo is slow.
 TOKEN_CHECK_TIMEOUT_SECONDS = 10
+# A one-item deposition listing is a few kilobytes.
+TOKEN_CHECK_MAX_BYTES = 1024 * 1024
 CHUNK_BYTES = 64 * 1024
 MAX_REDIRECTS = 3
 RECORD_MAX_BYTES = 10 * 1024 * 1024
@@ -41,7 +43,8 @@ class TokenRefused(RepositoryError):
 
 # Zenodo's personal access tokens are printable ASCII without spaces, about 60
 # characters; the bound refuses a pasted page without sending it as a header.
-TOKEN_SHAPE = re.compile(r"[\x21-\x7e]{1,512}")
+TOKEN_SHAPE = re.compile(r"[\x21-\x7e]+")
+TOKEN_MAX_LENGTH = 512
 
 
 class _Bearer(AuthBase):
@@ -91,29 +94,39 @@ class Zenodo:
         and RepositoryError when Zenodo cannot be asked or does not answer
         like its deposit API.
         """
+        # Neither is sent: they are not Zenodo tokens, and some cannot be put in a header at all.
         if not TOKEN_SHAPE.fullmatch(self.token or ""):
-            # Never sent: requests cannot put such a value in a header.
             raise TokenRefused("That is not a Zenodo token: it has spaces, line breaks or characters a token never has.")
+        if len(self.token) > TOKEN_MAX_LENGTH:
+            raise TokenRefused(f"That is not a Zenodo token: it is longer than {TOKEN_MAX_LENGTH} characters.")
+        deadline = time.monotonic() + TOKEN_CHECK_TIMEOUT_SECONDS
         try:
-            response = requests.get(
+            # Streamed, so the status decides before any body is read, and the
+            # body is read within the same deadline however slowly it arrives.
+            with requests.get(
                 f"{self.base_url}/api/deposit/depositions",
                 params={"size": 1},
+                # The capped read takes the bytes as sent, so ask for them unencoded.
+                headers={"Accept-Encoding": "identity"},
                 # Set as auth, not only as a header, so a ~/.netrc entry cannot replace it.
                 auth=_Bearer(self.token),
                 timeout=TOKEN_CHECK_TIMEOUT_SECONDS,
                 allow_redirects=False,
-            )
-        except requests.RequestException as exc:
+                stream=True,
+            ) as response:
+                # Zenodo answers 403 "Permission denied." to a token it does not know (checked against zenodo.org
+                # and sandbox.zenodo.org, December 2026), so 401 and 403 are both a refusal.
+                if response.status_code in (401, 403):
+                    sandbox = " Zenodo Sandbox only accepts tokens made on sandbox.zenodo.org." if "sandbox." in self.base_url else ""
+                    raise TokenRefused(f"Zenodo did not accept this token. It may be incomplete or revoked.{sandbox}")
+                if response.status_code != 200:
+                    raise RepositoryError(f"Zenodo answered {response.status_code}")
+                # read1 between deadline checks (as public reads do), so a trickled body cannot hold the check.
+                content = _read_capped(response.raw, TOKEN_CHECK_MAX_BYTES, deadline)
+        except (requests.RequestException, urllib3.exceptions.HTTPError) as exc:
             raise RepositoryError(f"Zenodo did not answer: {type(exc).__name__}") from exc
-        # Zenodo answers 403 "Permission denied." to a token it does not know (checked against zenodo.org
-        # and sandbox.zenodo.org, December 2026), so 401 and 403 are both a refusal.
-        if response.status_code in (401, 403):
-            sandbox = " Zenodo Sandbox only accepts tokens made on sandbox.zenodo.org." if "sandbox." in self.base_url else ""
-            raise TokenRefused(f"Zenodo did not accept this token. It may be incomplete or revoked.{sandbox}")
-        if response.status_code != 200:
-            raise RepositoryError(f"Zenodo answered {response.status_code}")
         try:
-            body = response.json()
+            body = json.loads(content)
         except ValueError as exc:
             raise RepositoryError("Zenodo's answer was not JSON") from exc
         # The deposit API lists depositions; anything else (a login or maintenance page) is not Zenodo answering.

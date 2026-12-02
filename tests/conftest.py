@@ -82,7 +82,7 @@ class FakeZenodo:
         self.calls = []
         self.fail = False
         self.next_id = 100
-        # What the token check answers for a valid token: 200, or 403 for one without the deposit scopes, or 401.
+        # What the token check answers for a valid token: 200, or another status to test how it is read.
         self.token_check_status = 200
         # What a 200 token check carries; Zenodo's deposit API answers with a list.
         self.token_check_body = []
@@ -127,7 +127,30 @@ class FakeResponse:
     def __init__(self, status_code, body):
         self.status_code = status_code
         self._body = body
-        self.text = json.dumps(body)
+        self.text = body if isinstance(body, str) else json.dumps(body)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    @property
+    def headers(self):
+        return {}
+
+    @property
+    def raw(self):
+        """The body as urllib3 hands it out, in one read1."""
+        chunks = [self.text.encode()]
+
+        class Raw:
+            headers = {}
+
+            def read1(self, amount, decode_content=False):
+                return chunks.pop() if chunks else b""
+
+        return Raw()
 
     def json(self):
         if isinstance(self._body, str):
