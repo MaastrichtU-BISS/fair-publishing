@@ -10,6 +10,10 @@ import urllib3
 from urllib3.util import parse_url
 
 TIMEOUT_SECONDS = 120
+# Checking a token is one small read, so it fails fast when Zenodo is slow.
+TOKEN_CHECK_TIMEOUT_SECONDS = 10
+# A one-item deposition listing is a few kilobytes.
+TOKEN_CHECK_MAX_BYTES = 1024 * 1024
 CHUNK_BYTES = 64 * 1024
 MAX_REDIRECTS = 3
 RECORD_MAX_BYTES = 10 * 1024 * 1024
@@ -32,6 +36,16 @@ class RepositoryError(Exception):
     """The repository refused the deposit or did not answer."""
 
 
+class TokenRefused(RepositoryError):
+    """The token is malformed, or Zenodo refused it."""
+
+
+# Zenodo's personal access tokens are printable ASCII without spaces, about 60
+# characters; the bound refuses a pasted page without sending it as a header.
+TOKEN_SHAPE = re.compile(r"[\x21-\x7e]+")
+TOKEN_MAX_LENGTH = 512
+
+
 class RecordNotDownloadable(RepositoryError):
     """The record is gone, no longer open, or its file is missing."""
 
@@ -49,6 +63,7 @@ class FileTooLarge(RepositoryError):
 class Zenodo:
     def __init__(self, base_url, token=None):
         self.base_url = base_url.rstrip("/")
+        self.token = token
         self.headers = {"Authorization": f"Bearer {token}"} if token else {}
 
     def _check(self, response, step):
@@ -59,6 +74,64 @@ class Zenodo:
                 message = None
             raise RepositoryError(f"Zenodo refused to {step}: {message or response.status_code}")
         return response.json()
+
+    def check_token(self):
+        """Ask Zenodo whether it accepts the token, by listing one of the
+        user's depositions. This proves the token is a live Zenodo token; it
+        does not prove the deposit scopes, which only a deposit can.
+
+        Uses urllib3, as the public reads do: no ~/.netrc credentials replace
+        the token, a redirect is neither followed nor read, and one deadline of
+        about TOKEN_CHECK_TIMEOUT_SECONDS covers connecting, the headers and
+        the body (headers that keep trickling in can run past it).
+
+        Raises TokenRefused when the token is malformed or Zenodo refuses it,
+        and RepositoryError when Zenodo cannot be asked or does not answer
+        like its deposit API.
+        """
+        # Neither is sent: they are not Zenodo tokens, and some cannot be put in a header at all.
+        if not TOKEN_SHAPE.fullmatch(self.token or ""):
+            raise TokenRefused("That is not a Zenodo token: it has spaces, line breaks or characters a token never has.")
+        if len(self.token) > TOKEN_MAX_LENGTH:
+            raise TokenRefused(f"That is not a Zenodo token: it is longer than {TOKEN_MAX_LENGTH} characters.")
+        deadline = time.monotonic() + TOKEN_CHECK_TIMEOUT_SECONDS
+        with _token_check_pool() as http:
+            try:
+                response = http.request(
+                    "GET",
+                    f"{self.base_url}/api/deposit/depositions?size=1",
+                    # The capped read takes the bytes as sent, so ask for them unencoded.
+                    headers={"Authorization": f"Bearer {self.token}", "Accept-Encoding": "identity"},
+                    redirect=False,
+                    preload_content=False,
+                    decode_content=False,
+                    timeout=urllib3.Timeout(total=TOKEN_CHECK_TIMEOUT_SECONDS),
+                )
+            except urllib3.exceptions.HTTPError as exc:
+                raise RepositoryError(f"Zenodo did not answer: {type(exc).__name__}") from exc
+            try:
+                # Zenodo answers 403 "Permission denied." to a token it does not know (checked against
+                # zenodo.org and sandbox.zenodo.org, December 2026), so 401 and 403 are both a refusal,
+                # decided from the status without reading the body.
+                if response.status in (401, 403):
+                    sandbox = " Zenodo Sandbox only accepts tokens made on sandbox.zenodo.org." if "sandbox." in self.base_url else ""
+                    raise TokenRefused(f"Zenodo did not accept this token. It may be incomplete or revoked.{sandbox}")
+                if response.status != 200:
+                    raise RepositoryError(f"Zenodo answered {response.status}")
+                content = _read_capped(response, TOKEN_CHECK_MAX_BYTES, deadline)
+            except FileTooLarge as exc:
+                raise RepositoryError("Zenodo's answer was larger than a deposition listing") from exc
+            except urllib3.exceptions.HTTPError as exc:
+                raise RepositoryError(f"Zenodo did not answer: {type(exc).__name__}") from exc
+            finally:
+                response.close()
+        try:
+            body = json.loads(content)
+        except ValueError as exc:
+            raise RepositoryError("Zenodo's answer was not JSON") from exc
+        # The deposit API lists depositions; anything else (a login or maintenance page) is not Zenodo answering.
+        if not isinstance(body, list):
+            raise RepositoryError("Zenodo's answer was not a list of depositions")
 
     def deposit(self, metadata, files):
         """Create a deposition, upload the files, set the metadata and publish.
@@ -204,6 +277,11 @@ class Zenodo:
             finally:
                 response.close()
         raise RepositoryError("Zenodo redirected too many times")
+
+
+def _token_check_pool():
+    """The connection pool the token check uses; tests replace it."""
+    return urllib3.PoolManager(retries=False)
 
 
 def _origin(url):

@@ -60,7 +60,8 @@ The HTTP API is in [`docs/openapi.yaml`](docs/openapi.yaml), under `/api/publish
 
 ### What is deposited
 
-Under the user's own Zenodo account, with their personal access token: the
+Under the user's own Zenodo account, with their personal access token (checked
+with Zenodo when it is saved; a token Zenodo refuses is not kept): the
 artefact's files (none for metadata-only access), `DATASET_CARD.md` or
 `MODEL_CARD.md`, `datacite.json`, `ro-crate-metadata.json` and `provenance.json`
 (where the labels came from). The repository record carries the title,
@@ -89,7 +90,7 @@ metadata is in [`CITATION.cff`](CITATION.cff) (GitHub's "Cite this repository"
 button reads it); [`codemeta.json`](codemeta.json) carries the same metadata in
 CodeMeta form.
 
-> Chakravarthy, S. (2026). *fair-publishing* (Version 0.2.0) [Computer software].
+> Chakravarthy, S. (2026). *fair-publishing* (Version 0.3.0) [Computer software].
 > Maastricht University. https://github.com/shashankmc/fair-publishing
 
 **DOI:** not yet assigned. Once the repository is connected to Zenodo, each

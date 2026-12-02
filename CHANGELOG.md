@@ -8,6 +8,41 @@ While the version is 0.x, minor releases may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-02
+
+### Upgrading
+
+- **`PUT /api/publishing/token` now asks Zenodo before it saves a token.** A
+  host's tests that save a token must answer Zenodo's
+  `GET /api/deposit/depositions?size=1` (200 with a JSON list for a token they
+  treat as valid). The check goes through urllib3, not `requests`: serve it from
+  a local HTTP server, or replace `fair_publishing.zenodo._token_check_pool` with
+  a pool whose `request()` returns an object with `status`, `headers`,
+  `read1(amount, decode_content=False)` and `close()` (this package's
+  `tests/conftest.py` has one).
+
+### Fixed
+
+- Saving a token no longer accepts any value. The token is checked with Zenodo
+  first, by listing one of the user's depositions, and only a token Zenodo
+  accepts is saved. This proves a live token, not its deposit scopes. A refused
+  token leaves any token already saved in place.
+  - A token with spaces, line breaks or non-ASCII characters, or longer than
+    512 characters: `400 token_refused`, saying which, without asking Zenodo.
+  - Zenodo answers 401 or 403 (zenodo.org answers 403 to an unknown token):
+    `400 token_refused`, "Zenodo did not accept this token", and on Zenodo
+    Sandbox that its tokens are made on sandbox.zenodo.org.
+  - Zenodo cannot be reached, answers with another status (a redirect is
+    neither followed nor read), answers 200 with anything but a list of
+    depositions, or takes more than 1 MiB or about 10 seconds to send it:
+    `503 repository_unreachable`, and nothing is saved. A refusal is read from
+    the status alone, without waiting for its body.
+- `Zenodo.check_token()` does the check, and `TokenRefused` (a
+  `RepositoryError`, exported from the package) says the token was refused. Like
+  the public reads, the check goes through urllib3, so a `~/.netrc` entry cannot
+  replace the token, and one deadline covers connecting, the headers and the
+  body (headers that keep trickling in can run past it).
+
 ## [0.2.0] - 2026-11-19
 
 ### Upgrading
@@ -71,6 +106,7 @@ While the version is 0.x, minor releases may contain breaking changes.
 - Repository set up with its FAIR4RS metadata (CITATION.cff, codemeta.json,
   .zenodo.json), license, contributing guide and CI.
 
-[Unreleased]: https://github.com/shashankmc/fair-publishing/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/shashankmc/fair-publishing/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/shashankmc/fair-publishing/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/shashankmc/fair-publishing/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/shashankmc/fair-publishing/releases/tag/v0.1.0

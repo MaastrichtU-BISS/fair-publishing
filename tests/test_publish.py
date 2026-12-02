@@ -22,8 +22,10 @@ def dataset(provider):
 
 
 @pytest.fixture
-def connected(client):
-    client.put("/api/publishing/token", json={"token": "zen-secret"}, headers=ALICE)
+def connected(client, zenodo):
+    assert client.put("/api/publishing/token", json={"token": "zen-secret"}, headers=ALICE).status_code == 200
+    # The token check is not part of any deposit the tests look at.
+    zenodo.calls.clear()
 
 
 def publish_request(**overrides):

@@ -63,18 +63,37 @@ class MemorySecrets:
         self.values.pop((owner_id, name), None)
 
 
+def authorization(kwargs):
+    """The Authorization header a call sends."""
+    return (kwargs.get("headers") or {}).get("Authorization", "")
+
+
 class FakeZenodo:
     """Stands in for requests.post/put/get, answering like Zenodo's deposit API."""
+
+    # The tokens Zenodo accepts; a token check with any other is answered 403, as zenodo.org does.
+    VALID_TOKENS = {"zen-secret"}
 
     def __init__(self):
         self.calls = []
         self.fail = False
         self.next_id = 100
+        # What the token check answers for a valid token: 200, or another status to test how it is read.
+        self.token_check_status = 200
+        # What a 200 token check carries; Zenodo's deposit API answers with a list.
+        self.token_check_body = []
 
     def _respond(self, method, url, **kwargs):
         self.calls.append({"method": method, "url": url, **kwargs})
         if self.fail:
             return FakeResponse(500, {"message": "Internal error"})
+        if method == "GET" and url.split("?")[0].endswith("/api/deposit/depositions"):
+            token = authorization(kwargs).removeprefix("Bearer ")
+            if token not in self.VALID_TOKENS:
+                return FakeResponse(403, {"status": 403, "message": "Permission denied."})
+            if self.token_check_status != 200:
+                return FakeResponse(self.token_check_status, {"message": "Forbidden"})
+            return FakeResponse(200, self.token_check_body)
         if method == "POST" and url.endswith("/api/deposit/depositions"):
             self.next_id += 1
             return FakeResponse(201, {"id": self.next_id, "links": {"bucket": f"https://zenodo.test/api/files/bucket-{self.next_id}"}})
@@ -101,10 +120,42 @@ class FakeResponse:
     def __init__(self, status_code, body):
         self.status_code = status_code
         self._body = body
-        self.text = json.dumps(body)
+        self.text = body if isinstance(body, str) else json.dumps(body)
 
     def json(self):
+        if isinstance(self._body, str):
+            raise ValueError("not JSON")
         return self._body
+
+    # The token check reads it as a urllib3 response.
+    headers = {}
+
+    @property
+    def status(self):
+        return self.status_code
+
+    def read1(self, amount, decode_content=False):
+        chunk, self._unread = getattr(self, "_unread", self.text.encode()), b""
+        return chunk
+
+    def close(self):
+        pass
+
+
+class FakePool:
+    """Stands in for the token check's urllib3 pool, sending its GET to the fake Zenodo."""
+
+    def __init__(self, zenodo):
+        self.zenodo = zenodo
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def request(self, method, url, headers=None, **kwargs):
+        return self.zenodo._respond(method, url, headers=headers or {}, **kwargs)
 
 
 @pytest.fixture
@@ -122,6 +173,7 @@ def zenodo(monkeypatch):
     import fair_publishing.zenodo as zenodo_module
 
     fake = FakeZenodo()
+    monkeypatch.setattr(zenodo_module, "_token_check_pool", lambda: FakePool(fake))
     monkeypatch.setattr(zenodo_module.requests, "post", fake.post)
     monkeypatch.setattr(zenodo_module.requests, "put", fake.put)
     return fake

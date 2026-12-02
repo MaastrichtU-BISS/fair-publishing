@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: fair-publishing HTTP API
-  version: 0.2.0
+  version: 0.3.0
   description: >-
     Mounted by the host under /api/publishing. Every route needs the host's
     sign-in; the host's identity resolver gives the owner. Errors are
@@ -21,11 +21,12 @@ paths:
       responses:
         "200": { content: { application/json: { schema: { type: object, properties: { connected: { type: boolean } } } } } }
     put:
-      summary: Save the user's personal repository token (write-only).
+      summary: Save the user's personal repository token (write-only). The token is checked with the repository first (Zenodo lists one of the user's depositions); a token it refuses is not saved.
       requestBody: { content: { application/json: { schema: { type: object, required: [token], properties: { token: { type: string } } } } } }
       responses:
         "200": { description: "{connected: true}" }
-        "400": { description: "Empty token (code token_missing)" }
+        "400": { description: "code token_missing (empty token), or token_refused (malformed, or the repository refused it; error says which)" }
+        "503": { description: "code repository_unreachable: the repository could not be asked or did not answer like its deposit API, so the token was not saved" }
     delete:
       summary: Forget the token.
       responses: { "204": { description: "Deleted" } }
