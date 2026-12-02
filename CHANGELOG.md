@@ -13,8 +13,13 @@ While the version is 0.x, minor releases may contain breaking changes.
 ### Upgrading
 
 - **`PUT /api/publishing/token` now asks Zenodo before it saves a token.** A
-  host's tests that save a token must fake Zenodo's
-  `GET /api/deposit/depositions` (answer 200 for a token they treat as valid).
+  host's tests that save a token must answer Zenodo's
+  `GET /api/deposit/depositions?size=1` (200 with a JSON list for a token they
+  treat as valid). The check goes through urllib3, not `requests`: serve it from
+  a local HTTP server, or replace `fair_publishing.zenodo._token_check_pool` with
+  a pool whose `request()` returns an object with `status`, `headers`,
+  `read1(amount, decode_content=False)` and `close()` (this package's
+  `tests/conftest.py` has one).
 
 ### Fixed
 
