@@ -234,6 +234,38 @@ def test_a_source_url_that_is_not_https_or_too_long_is_not_cited(client, provide
     assert zenodo.calls == []
 
 
+@pytest.mark.parametrize("doi", ["not-a-doi", 42, "10." + "1" * 260])
+def test_a_source_doi_that_is_not_a_doi_or_too_long_is_not_cited(client, provider, doi, connected, zenodo):
+    provider.add(
+        "alice",
+        Artefact(
+            "model", "m4", "Imported clause classifier", "An SVM", "classification",
+            training_dataset={"id": "d4", "title": "Tenancy clauses", "source": {"name": "Zenodo", "url": None, "doi": doi}},
+        ),
+    )
+
+    resp = client.post(
+        "/api/publishing/publish", json=publish_request(kind="model", id="m4", proceed_without_dataset_doi=True), headers=ALICE
+    )
+
+    refused(resp, 409, "dataset_doi_required")
+    assert zenodo.calls == []
+
+
+def test_the_card_template_leaves_out_a_source_url_that_is_not_https(make_app, provider):
+    provider.add(
+        "alice",
+        Artefact(
+            "model", "m5", "Imported clause classifier", "An SVM", "classification",
+            training_dataset={"id": "d5", "title": "Tenancy clauses", "source": {"name": "Elsewhere", "url": "http://x.org/d", "doi": None}},
+        ),
+    )
+
+    resp = make_app().test_client().post("/api/publishing/card-draft", json={"kind": "model", "id": "m5"}, headers=ALICE)
+
+    assert "Imported from" not in resp.get_json()["card"]
+
+
 def test_the_card_template_names_the_datasets_source(make_app, imported_model):
     resp = make_app().test_client().post("/api/publishing/card-draft", json={"kind": "model", "id": "m2"}, headers=ALICE)
 

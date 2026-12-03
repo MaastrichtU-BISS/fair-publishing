@@ -1,4 +1,5 @@
 """A card template, for when the host offers no LLM draft."""
+from .metadata import source_url
 
 
 def template(artefact):
@@ -14,8 +15,9 @@ def template(artefact):
     if artefact.training_dataset:
         lines += ["## Training data", "", f"Trained on the Dataset \"{artefact.training_dataset.get('title', '')}\"."]
         source = artefact.training_dataset.get("source") or {}
-        if source.get("url"):
-            lines.append(f"Imported from {source.get('name') or 'its source'}: {source['url']}.")
+        url = source_url(source.get("url"))
+        if url:
+            lines.append(f"Imported from {source.get('name') or 'its source'}: {url}.")
         lines.append("")
     if artefact.provenance:
         lines += ["## Where the labels came from", ""]

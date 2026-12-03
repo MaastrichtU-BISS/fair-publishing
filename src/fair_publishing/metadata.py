@@ -11,6 +11,22 @@ SPDX = {
 }
 ZENODO_ACCESS = {"open": "open", "restricted": "restricted", "metadata_only": "closed"}
 LEGAL_FIELDS = ("jurisdiction", "language", "document_type", "ecli")
+# The registry's column lengths (Publication.related_dataset_url / _doi): a longer
+# value would fail the registry commit after the repository has minted the DOI.
+MAX_SOURCE_URL = 500
+MAX_SOURCE_DOI = 255
+
+
+def source_url(url):
+    """A host's source URL for a training Dataset, only when it is an https link that fits the registry."""
+    url = url.strip() if isinstance(url, str) else ""
+    return url if url.startswith("https://") and len(url) <= MAX_SOURCE_URL else None
+
+
+def source_doi(doi):
+    """A host's source DOI for a training Dataset, only when it looks like a DOI and fits the registry."""
+    doi = doi.strip() if isinstance(doi, str) else ""
+    return doi if doi.startswith("10.") and len(doi) <= MAX_SOURCE_DOI else None
 
 
 def card_name(kind):

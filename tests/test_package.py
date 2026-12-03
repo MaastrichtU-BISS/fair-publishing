@@ -2,7 +2,7 @@ import fair_publishing
 
 
 def test_the_version_matches_the_release_metadata():
-    assert fair_publishing.__version__ == "0.3.0"
+    assert fair_publishing.__version__ == "0.4.0"
 
 
 def test_every_release_file_names_the_same_version():

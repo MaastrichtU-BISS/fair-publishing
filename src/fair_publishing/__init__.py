@@ -6,7 +6,7 @@ from .community import open_datasets
 from .protocols import Artefact, ArtefactProvider, DepositFile, RoundTrip, SecretStore
 from .zenodo import FileTooLarge, RecordNotDownloadable, RepositoryError, TokenRefused, Zenodo
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "Artefact",
