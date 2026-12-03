@@ -16,7 +16,11 @@ class Artefact:
     task_type: Optional[str] = None
     # jurisdiction, language, document_type, ecli; any may be missing.
     legal: dict = field(default_factory=dict)
-    # Models only: {"id", "title"} of the Dataset it was trained on.
+    # Models only: {"id", "title"} of the Dataset it was trained on, plus, when the
+    # host knows the Dataset was imported from elsewhere, "source":
+    # {"name": e.g. "Hugging Face", "url": the https page of the Dataset there,
+    #  "doi": its DOI there or None}. A Model on a Dataset with a source may be
+    # published citing that source instead of a DOI here.
     training_dataset: Optional[dict] = None
     # Where the labels came from: source counts, models, prompt versions, agreement.
     provenance: dict = field(default_factory=dict)

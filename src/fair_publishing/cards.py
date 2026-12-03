@@ -12,7 +12,11 @@ def template(artefact):
         lines += [f"- {name.replace('_', ' ').capitalize()}: {value}" for name, value in legal.items()]
         lines.append("")
     if artefact.training_dataset:
-        lines += ["## Training data", "", f"Trained on the Dataset \"{artefact.training_dataset.get('title', '')}\".", ""]
+        lines += ["## Training data", "", f"Trained on the Dataset \"{artefact.training_dataset.get('title', '')}\"."]
+        source = artefact.training_dataset.get("source") or {}
+        if source.get("url"):
+            lines.append(f"Imported from {source.get('name') or 'its source'}: {source['url']}.")
+        lines.append("")
     if artefact.provenance:
         lines += ["## Where the labels came from", ""]
         sources = artefact.provenance.get("sources") or {}

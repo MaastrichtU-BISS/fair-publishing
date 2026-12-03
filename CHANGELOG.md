@@ -8,6 +8,26 @@ While the version is 0.x, minor releases may contain breaking changes.
 
 ## [Unreleased]
 
+### Upgrading
+
+- New migration `fp_0003_publication_related_dataset_url` adds a nullable
+  `related_dataset_url` column to `publications`. Run it (or add the column)
+  before serving this version.
+
+### Added
+
+- A Model whose training Dataset was imported from elsewhere can be published
+  citing that Dataset's source instead of a DOI here (BAIGLE #243). The host
+  marks such a Dataset with `training_dataset["source"]`
+  (`{"name", "url", "doi"}`). Publishing or previewing such a Model without a
+  DOI here answers 409 `dataset_source_doi_possible` with the source; with
+  `"proceed_without_dataset_doi": true` it goes ahead, and the deposit's
+  related identifier, DataCite and RO-Crate cite the source's DOI, else its URL.
+  The registry entry keeps the URL in `related_dataset_url`, and the card
+  template names the source under Training data. A Dataset with no source still
+  answers `dataset_doi_required`, and a Dataset published here is still cited by
+  its DOI.
+
 ## [0.3.0] - 2026-12-02
 
 ### Upgrading

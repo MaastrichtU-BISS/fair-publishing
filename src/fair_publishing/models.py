@@ -29,6 +29,8 @@ class Publication(PublishingBase):
     access: Mapped[str] = mapped_column(String(20))
     license: Mapped[str] = mapped_column(String(100))
     related_dataset_doi: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # A Model citing its training Dataset at the source it was imported from: that page.
+    related_dataset_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     # Naive UTC, as SQLite and most hosts store it.
     published_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
@@ -43,6 +45,7 @@ class Publication(PublishingBase):
             "access": self.access,
             "license": self.license,
             "related_dataset_doi": self.related_dataset_doi,
+            "related_dataset_url": self.related_dataset_url,
             "published_at": self.published_at.isoformat(),
             "mine": owner_id is not None and self.owner_id == owner_id,
         }
