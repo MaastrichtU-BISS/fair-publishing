@@ -201,7 +201,7 @@ def _related_dataset(owner_id, body, artefact):
     if published is not None:
         return published.doi, None
     source = dataset.get("source") or {}
-    doi, url = (source.get("doi") or None), (source.get("url") or None)
+    doi, url = (source.get("doi") or None), _source_url(source.get("url"))
     if not (doi or url):
         raise ApiError(
             409,
@@ -212,12 +212,24 @@ def _related_dataset(owner_id, body, artefact):
     if body.get("proceed_without_dataset_doi") is not True:
         raise ApiError(
             409,
-            f"The Dataset this Model was trained on was imported from {source.get('name') or 'elsewhere'}, so it may "
-            "already have a DOI there. Publish anyway to cite its source, or publish the Dataset here first.",
+            f"The Dataset this Model was trained on was imported from {source.get('name') or 'elsewhere'}, so it "
+            + ("has a DOI there" if doi else "may already have a DOI there")
+            + ". Publish anyway to cite its source, or publish the Dataset here first.",
             "dataset_source_doi_possible",
             training_dataset=dataset,
         )
     return doi, url
+
+
+# Publication.related_dataset_url's length: a longer URL would fail the registry
+# commit after the repository has already minted the DOI.
+MAX_SOURCE_URL = 500
+
+
+def _source_url(url):
+    """The host's source URL, only when it is an https link that fits the registry."""
+    url = str(url or "").strip()
+    return url if url.startswith("https://") and len(url) <= MAX_SOURCE_URL else None
 
 
 def _creators(metadata):

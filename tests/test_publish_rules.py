@@ -216,6 +216,24 @@ def test_the_flag_does_not_publish_a_model_whose_dataset_has_no_source(client, d
     assert zenodo.calls == []
 
 
+@pytest.mark.parametrize("url", ["http://huggingface.co/datasets/lex/tenancy", "javascript:alert(1)", "https://x.org/" + "a" * 500])
+def test_a_source_url_that_is_not_https_or_too_long_is_not_cited(client, provider, url, connected, zenodo):
+    provider.add(
+        "alice",
+        Artefact(
+            "model", "m3", "Imported clause classifier", "An SVM", "classification",
+            training_dataset={"id": "d3", "title": "Tenancy clauses", "source": {"name": "Hugging Face", "url": url, "doi": None}},
+        ),
+    )
+
+    resp = client.post(
+        "/api/publishing/publish", json=publish_request(kind="model", id="m3", proceed_without_dataset_doi=True), headers=ALICE
+    )
+
+    refused(resp, 409, "dataset_doi_required")
+    assert zenodo.calls == []
+
+
 def test_the_card_template_names_the_datasets_source(make_app, imported_model):
     resp = make_app().test_client().post("/api/publishing/card-draft", json={"kind": "model", "id": "m2"}, headers=ALICE)
 
