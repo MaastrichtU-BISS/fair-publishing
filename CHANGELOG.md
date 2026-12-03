@@ -8,6 +8,30 @@ While the version is 0.x, minor releases may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-03
+
+### Upgrading
+
+- New migration `fp_0003_publication_related_dataset_url` adds a nullable
+  `related_dataset_url` column to `publications`. Run it (or add the column)
+  before serving this version.
+
+### Added
+
+- A Model whose training Dataset was imported from elsewhere can be published
+  citing that Dataset's source instead of a DOI here (BAIGLE #243). The host
+  marks such a Dataset with `training_dataset["source"]`
+  (`{"name", "url", "doi"}`). Publishing or previewing such a Model without a
+  DOI here answers 409 `dataset_source_doi_possible` with the source; with
+  `"proceed_without_dataset_doi": true` it goes ahead, and the deposit's
+  related identifier, DataCite and RO-Crate cite the source's DOI, else its URL.
+  The registry entry keeps the URL in `related_dataset_url`, and the card
+  template names the source under Training data. A Dataset with no source still
+  answers `dataset_doi_required`, and a Dataset published here is still cited by
+  its DOI. A source is cited only when its URL is https and at most 500
+  characters, or its DOI starts with `10.` and is at most 255 characters;
+  otherwise the Model answers `dataset_doi_required` as for an uploaded Dataset.
+
 ## [0.3.0] - 2026-12-02
 
 ### Upgrading
@@ -106,7 +130,8 @@ While the version is 0.x, minor releases may contain breaking changes.
 - Repository set up with its FAIR4RS metadata (CITATION.cff, codemeta.json,
   .zenodo.json), license, contributing guide and CI.
 
-[Unreleased]: https://github.com/shashankmc/fair-publishing/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/shashankmc/fair-publishing/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/shashankmc/fair-publishing/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/shashankmc/fair-publishing/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/shashankmc/fair-publishing/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/shashankmc/fair-publishing/releases/tag/v0.1.0

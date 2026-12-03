@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: fair-publishing HTTP API
-  version: 0.3.0
+  version: 0.4.0
   description: >-
     Mounted by the host under /api/publishing. Every route needs the host's
     sign-in; the host's identity resolver gives the owner. Errors are
@@ -69,7 +69,7 @@ paths:
         "400": { description: "code attestation_required (missing: [...]), missing_fields (missing: [...]), invalid_license, invalid_access, access_conditions_required, card_not_approved" }
         "403": { description: "code publishing_disabled, or token_required" }
         "404": { description: "Not the user's artefact" }
-        "409": { description: "code dataset_doi_required: a model needs its training Dataset published first (training_dataset: {id, title}); already_published" }
+        "409": { description: "code dataset_doi_required: a model needs its training Dataset published first (training_dataset: {id, title}); dataset_source_doi_possible: the training Dataset was imported from elsewhere (training_dataset.source) and may already have a DOI there; send proceed_without_dataset_doi to publish citing its source; already_published" }
         "422": { description: "code round_trip_failed: the exported model does not predict what the platform model does on the holdout (detail)" }
         "502": { description: "code repository_failed: the repository refused or did not answer" }
   /api/publishing/registry:
@@ -118,7 +118,14 @@ components:
           properties:
             id: { type: string }
             title: { type: string }
-            doi: { type: [string, "null"] }
+            doi: { type: [string, "null"], description: "The Dataset's DOI on this platform" }
+            source:
+              type: object
+              description: "Present when the host knows the Dataset was imported from elsewhere"
+              properties:
+                name: { type: string, example: Hugging Face }
+                url: { type: [string, "null"], description: "The Dataset's https page at its source" }
+                doi: { type: [string, "null"], description: "The Dataset's DOI at its source, if known" }
         publication: { oneOf: [ { $ref: "#/components/schemas/Publication" }, { type: "null" } ] }
     LegalFields:
       type: object
@@ -156,6 +163,9 @@ components:
         access: { type: string, enum: [open, restricted, metadata_only] }
         access_conditions: { type: string, description: "Required for restricted" }
         card: { type: object, required: [text, approved], properties: { text: { type: string }, approved: { type: boolean } } }
+        proceed_without_dataset_doi:
+          type: boolean
+          description: "Models only. When the training Dataset has no DOI on this platform but has a source, publish anyway, citing the source (its DOI, else its URL). Ignored when the Dataset is published here."
         attestation:
           type: object
           description: All three true, or nothing is deposited. A DOI cannot be withdrawn.
@@ -175,5 +185,6 @@ components:
         access: { type: string, enum: [open, restricted, metadata_only] }
         license: { type: string }
         related_dataset_doi: { type: [string, "null"] }
+        related_dataset_url: { type: [string, "null"], description: "The source page a Model cites for a training Dataset imported from elsewhere" }
         published_at: { type: string, format: date-time }
         mine: { type: boolean }

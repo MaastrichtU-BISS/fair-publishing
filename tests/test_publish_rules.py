@@ -121,6 +121,157 @@ def test_a_model_points_to_its_datasets_doi(client, dataset, model, connected, z
     assert deposited_metadata(zenodo)["related_identifiers"][0]["identifier"] == "10.5072/zenodo.101"
 
 
+SOURCE = {"name": "Hugging Face", "url": "https://huggingface.co/datasets/lex/tenancy", "doi": None}
+
+
+@pytest.fixture
+def imported_model(provider):
+    return provider.add(
+        "alice",
+        Artefact(
+            "model", "m2", "Imported clause classifier", "An SVM", "classification",
+            training_dataset={"id": "d2", "title": "Tenancy clauses (HF)", "source": dict(SOURCE)},
+        ),
+    )
+
+
+def imported_model_request(**overrides):
+    return publish_request(kind="model", id="m2", **overrides)
+
+
+def test_an_imported_training_dataset_reaches_the_client_with_its_source(client, imported_model):
+    [artefact] = client.get("/api/publishing/artefacts", headers=ALICE).get_json()["artefacts"]
+
+    assert artefact["training_dataset"] == {"id": "d2", "title": "Tenancy clauses (HF)", "source": SOURCE, "doi": None}
+
+
+def test_a_model_on_an_imported_dataset_warns_of_a_doi_at_its_source(client, imported_model, connected, zenodo):
+    for route in ("preview", "publish"):
+        resp = client.post(f"/api/publishing/{route}", json=imported_model_request(), headers=ALICE)
+
+        body = refused(resp, 409, "dataset_source_doi_possible")
+        assert "imported from Hugging Face" in body["error"]
+        assert body["training_dataset"]["source"] == SOURCE
+    assert zenodo.calls == []
+
+
+def test_proceeding_publishes_a_model_citing_its_datasets_source_url(client, imported_model, connected, zenodo):
+    resp = client.post("/api/publishing/publish", json=imported_model_request(proceed_without_dataset_doi=True), headers=ALICE)
+
+    assert resp.status_code == 201, resp.get_json()
+    publication = resp.get_json()["publication"]
+    assert publication["related_dataset_doi"] is None
+    assert publication["related_dataset_url"] == SOURCE["url"]
+    assert deposited_metadata(zenodo)["related_identifiers"] == [
+        {"identifier": SOURCE["url"], "relation": "isDerivedFrom", "scheme": "url", "resource_type": "dataset"}
+    ]
+    files = uploaded(zenodo)
+    assert json.loads(files["datacite.json"])["relatedIdentifiers"] == [
+        {"relatedIdentifier": SOURCE["url"], "relatedIdentifierType": "URL", "relationType": "IsDerivedFrom", "resourceTypeGeneral": "Dataset"}
+    ]
+    root = next(node for node in json.loads(files["ro-crate-metadata.json"])["@graph"] if node["@id"] == "./")
+    assert root["isBasedOn"] == {"@id": SOURCE["url"]}
+
+
+def test_proceeding_cites_the_sources_doi_when_it_has_one(client, provider, imported_model, connected, zenodo):
+    imported_model.training_dataset["source"] = {**SOURCE, "name": "Zenodo", "doi": "10.5281/zenodo.42"}
+
+    resp = client.post("/api/publishing/publish", json=imported_model_request(proceed_without_dataset_doi=True), headers=ALICE)
+
+    assert resp.status_code == 201, resp.get_json()
+    publication = resp.get_json()["publication"]
+    assert (publication["related_dataset_doi"], publication["related_dataset_url"]) == ("10.5281/zenodo.42", SOURCE["url"])
+    assert deposited_metadata(zenodo)["related_identifiers"] == [
+        {"identifier": "10.5281/zenodo.42", "relation": "isDerivedFrom", "scheme": "doi", "resource_type": "dataset"}
+    ]
+
+
+def test_the_preview_with_the_flag_cites_the_source(client, imported_model, zenodo):
+    resp = client.post(
+        "/api/publishing/preview", json=imported_model_request(attestation={}, proceed_without_dataset_doi=True), headers=ALICE
+    )
+
+    assert resp.status_code == 200, resp.get_json()
+    assert resp.get_json()["datacite"]["relatedIdentifiers"][0]["relatedIdentifier"] == SOURCE["url"]
+    assert zenodo.calls == []
+
+
+def test_a_dataset_published_here_is_cited_by_its_doi_even_with_a_source(client, provider, dataset, model, connected, zenodo):
+    model.training_dataset["source"] = dict(SOURCE)
+    assert publish(client).status_code == 201
+    zenodo.calls.clear()
+
+    resp = client.post("/api/publishing/publish", json=model_request(proceed_without_dataset_doi=True), headers=ALICE)
+
+    assert resp.status_code == 201, resp.get_json()
+    publication = resp.get_json()["publication"]
+    assert (publication["related_dataset_doi"], publication["related_dataset_url"]) == ("10.5072/zenodo.101", None)
+    assert deposited_metadata(zenodo)["related_identifiers"][0]["scheme"] == "doi"
+
+
+def test_the_flag_does_not_publish_a_model_whose_dataset_has_no_source(client, dataset, model, connected, zenodo):
+    resp = client.post("/api/publishing/publish", json=model_request(proceed_without_dataset_doi=True), headers=ALICE)
+
+    refused(resp, 409, "dataset_doi_required")
+    assert zenodo.calls == []
+
+
+@pytest.mark.parametrize("url", ["http://huggingface.co/datasets/lex/tenancy", "javascript:alert(1)", "https://x.org/" + "a" * 500])
+def test_a_source_url_that_is_not_https_or_too_long_is_not_cited(client, provider, url, connected, zenodo):
+    provider.add(
+        "alice",
+        Artefact(
+            "model", "m3", "Imported clause classifier", "An SVM", "classification",
+            training_dataset={"id": "d3", "title": "Tenancy clauses", "source": {"name": "Hugging Face", "url": url, "doi": None}},
+        ),
+    )
+
+    resp = client.post(
+        "/api/publishing/publish", json=publish_request(kind="model", id="m3", proceed_without_dataset_doi=True), headers=ALICE
+    )
+
+    refused(resp, 409, "dataset_doi_required")
+    assert zenodo.calls == []
+
+
+@pytest.mark.parametrize("doi", ["not-a-doi", 42, "10." + "1" * 260])
+def test_a_source_doi_that_is_not_a_doi_or_too_long_is_not_cited(client, provider, doi, connected, zenodo):
+    provider.add(
+        "alice",
+        Artefact(
+            "model", "m4", "Imported clause classifier", "An SVM", "classification",
+            training_dataset={"id": "d4", "title": "Tenancy clauses", "source": {"name": "Zenodo", "url": None, "doi": doi}},
+        ),
+    )
+
+    resp = client.post(
+        "/api/publishing/publish", json=publish_request(kind="model", id="m4", proceed_without_dataset_doi=True), headers=ALICE
+    )
+
+    refused(resp, 409, "dataset_doi_required")
+    assert zenodo.calls == []
+
+
+def test_the_card_template_leaves_out_a_source_url_that_is_not_https(make_app, provider):
+    provider.add(
+        "alice",
+        Artefact(
+            "model", "m5", "Imported clause classifier", "An SVM", "classification",
+            training_dataset={"id": "d5", "title": "Tenancy clauses", "source": {"name": "Elsewhere", "url": "http://x.org/d", "doi": None}},
+        ),
+    )
+
+    resp = make_app().test_client().post("/api/publishing/card-draft", json={"kind": "model", "id": "m5"}, headers=ALICE)
+
+    assert "Imported from" not in resp.get_json()["card"]
+
+
+def test_the_card_template_names_the_datasets_source(make_app, imported_model):
+    resp = make_app().test_client().post("/api/publishing/card-draft", json={"kind": "model", "id": "m2"}, headers=ALICE)
+
+    assert f"Imported from Hugging Face: {SOURCE['url']}." in resp.get_json()["card"]
+
+
 def test_a_model_that_fails_the_round_trip_is_not_published(client, provider, dataset, model, connected, zenodo):
     publish(client)
     zenodo.calls.clear()

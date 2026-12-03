@@ -166,7 +166,7 @@ def _missing_fields(metadata, artefact):
 
 
 def _checked(owner_id, body, artefact):
-    """Everything both preview and publish check. Returns (metadata, related_doi)."""
+    """Everything both preview and publish check. Returns (metadata, related_doi, related_url)."""
     metadata = body.get("metadata") or {}
     missing = _missing_fields(metadata, artefact)
     if missing:
@@ -182,21 +182,43 @@ def _checked(owner_id, body, artefact):
     if not str(card.get("text") or "").strip() or card.get("approved") is not True:
         raise ApiError(400, "Read the card and approve it before publishing.", "card_not_approved")
 
-    related_doi = None
+    related_doi = related_url = None
     if artefact.kind == "model":
-        dataset = artefact.training_dataset or {}
-        published = _publication_of(owner_id, "dataset", dataset.get("id")) if dataset.get("id") else None
-        if published is None:
-            raise ApiError(
-                409,
-                "Publish the Dataset this Model was trained on first, so the Model can point to it.",
-                "dataset_doi_required",
-                training_dataset=dataset or None,
-            )
-        related_doi = published.doi
+        related_doi, related_url = _related_dataset(owner_id, body, artefact)
     if _publication_of(owner_id, artefact.kind, artefact.id):
         raise ApiError(409, "This is already published. Its DOI is in the registry.", "already_published")
-    return metadata, related_doi
+    return metadata, related_doi, related_url
+
+
+def _related_dataset(owner_id, body, artefact):
+    """How the Model cites its training Dataset: (doi, url).
+
+    The Dataset's DOI here wins. A Dataset imported from elsewhere (with a
+    "source") may be cited at that source when the user proceeds without a DOI
+    here; otherwise the Dataset must be published first."""
+    dataset = artefact.training_dataset or {}
+    published = _publication_of(owner_id, "dataset", dataset.get("id")) if dataset.get("id") else None
+    if published is not None:
+        return published.doi, None
+    source = dataset.get("source") or {}
+    doi, url = metadata_module.source_doi(source.get("doi")), metadata_module.source_url(source.get("url"))
+    if not (doi or url):
+        raise ApiError(
+            409,
+            "Publish the Dataset this Model was trained on first, so the Model can point to it.",
+            "dataset_doi_required",
+            training_dataset=dataset or None,
+        )
+    if body.get("proceed_without_dataset_doi") is not True:
+        raise ApiError(
+            409,
+            f"The Dataset this Model was trained on was imported from {source.get('name') or 'elsewhere'}, so it "
+            + ("has a DOI there" if doi else "may already have a DOI there")
+            + ". Publish anyway to cite its source, or publish the Dataset here first.",
+            "dataset_source_doi_possible",
+            training_dataset=dataset,
+        )
+    return doi, url
 
 
 def _creators(metadata):
@@ -219,14 +241,14 @@ def _round_trip(owner_id, artefact):
         )
 
 
-def _deposit_files(owner_id, artefact, body, metadata, related_doi):
+def _deposit_files(owner_id, artefact, body, metadata, related_doi, related_url):
     """The artefact's own files (none for metadata-only), then what describes them."""
     own = [] if body["access"] == "metadata_only" else _host().artefact_provider.files(owner_id, artefact)
     card = DepositFile(metadata_module.card_name(artefact.kind), body["card"]["text"].encode())
     provenance = DepositFile("provenance.json", _json(artefact.provenance))
-    datacite = DepositFile("datacite.json", _json(metadata_module.datacite(artefact, metadata, related_doi)))
+    datacite = DepositFile("datacite.json", _json(metadata_module.datacite(artefact, metadata, related_doi, related_url)))
     described = [*own, card, provenance, datacite]
-    crate = metadata_module.ro_crate(artefact, metadata, described, related_doi)
+    crate = metadata_module.ro_crate(artefact, metadata, described, related_doi, related_url)
     return [*described, DepositFile("ro-crate-metadata.json", _json(crate))], crate
 
 
@@ -253,13 +275,13 @@ def preview():
     owner_id = _owner()
     body = request.get_json(silent=True) or {}
     artefact = _artefact(owner_id, body)
-    metadata, related_doi = _checked(owner_id, body, artefact)
+    metadata, related_doi, related_url = _checked(owner_id, body, artefact)
     if artefact.kind == "model":
         _round_trip(owner_id, artefact)
-    files, crate = _deposit_files(owner_id, artefact, body, metadata, related_doi)
+    files, crate = _deposit_files(owner_id, artefact, body, metadata, related_doi, related_url)
     return jsonify(
         {
-            "datacite": metadata_module.datacite(artefact, metadata, related_doi),
+            "datacite": metadata_module.datacite(artefact, metadata, related_doi, related_url),
             "ro_crate": crate,
             "card": body["card"]["text"],
             "files": [{"name": file.name, "size": len(file.content)} for file in files],
@@ -273,7 +295,7 @@ def publish():
     owner_id = _owner()
     body = request.get_json(silent=True) or {}
     artefact = _artefact(owner_id, body)
-    metadata, related_doi = _checked(owner_id, body, artefact)
+    metadata, related_doi, related_url = _checked(owner_id, body, artefact)
     attestation = body.get("attestation") or {}
     missing = [name for name in ATTESTATIONS if attestation.get(name) is not True]
     if missing:
@@ -289,9 +311,10 @@ def publish():
     if artefact.kind == "model":
         _round_trip(owner_id, artefact)
 
-    files, _ = _deposit_files(owner_id, artefact, body, metadata, related_doi)
+    files, _ = _deposit_files(owner_id, artefact, body, metadata, related_doi, related_url)
     repository_metadata = metadata_module.zenodo_metadata(
-        artefact, metadata, body["access"], body.get("access_conditions"), related_doi, config.community()
+        artefact, metadata, body["access"], body.get("access_conditions"), related_doi, config.community(),
+        related_url=related_url,
     )
     try:
         record = Zenodo(config.zenodo_url(), token).deposit(repository_metadata, files)
@@ -312,6 +335,7 @@ def publish():
         access=body["access"],
         license=metadata["license"],
         related_dataset_doi=related_doi,
+        related_dataset_url=related_url,
     )
     _session().add(publication)
     _session().commit()
