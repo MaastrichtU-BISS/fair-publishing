@@ -28,7 +28,9 @@ While the version is 0.x, minor releases may contain breaking changes.
   The registry entry keeps the URL in `related_dataset_url`, and the card
   template names the source under Training data. A Dataset with no source still
   answers `dataset_doi_required`, and a Dataset published here is still cited by
-  its DOI.
+  its DOI. A source is cited only when its URL is https and at most 500
+  characters, or its DOI starts with `10.` and is at most 255 characters;
+  otherwise the Model answers `dataset_doi_required` as for an uploaded Dataset.
 
 ## [0.3.0] - 2026-12-02
 
